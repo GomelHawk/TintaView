@@ -145,23 +145,29 @@ program, which only fires on `agent-turn-complete` — meaning you'll see the li
 documented limitation, not a bug to chase — if you need full fidelity, run Codex inside
 WSL instead.
 
-## Cursor never goes red
+## Cursor goes red with no question, or never goes red
 
-This is expected in one specific way: **Cursor has no native "waiting for your
-approval" hook event at all.** Unlike Claude Code (`PermissionRequest`)
-and Codex (`PermissionRequest`), Cursor's hook payloads never tell you it's sitting on a
-permission prompt.
+**Cursor has no native "waiting for your approval" hook event at all.** Unlike Claude
+Code (`PermissionRequest`) and Codex (`PermissionRequest`), Cursor's hook payloads never
+tell you it's sitting on a permission prompt.
 
 TintaView infers it instead: `tool-start` arms a timer for that session; if
 `stall_seconds` (default 8, `agents.cursor.stall_seconds` in `config.toml`) pass with no
-`tool-end` and no other event for it, the session is promoted to `confirm`. This is
-deliberately conservative — a long-running test suite or build is also "tool-start, then
-silence for a while", and it must not turn the lights red for that.
+`tool-end` and no other event for it, the session is promoted to `confirm`. A long-running
+test suite, build or search looks exactly the same — "tool-start, then silence for a
+while" — so any tool call that runs longer than `stall_seconds` turns the lights red
+until it finishes, even though nothing is being asked. Each time this happens the log
+says `stall detected for cursor/<session> -> confirm`.
 
-If it's firing too late or too rarely for your workflow, lower `stall_seconds`. If it's
-firing on long-running builds that aren't actually waiting on you, raise it. There is no
-setting that makes this perfectly accurate — it's a heuristic over an agent that gives no
-real signal, so some false positives/negatives are inherent, not a configuration bug.
+If it goes red on long-running commands that aren't actually waiting on you, raise
+`stall_seconds` (20-30 is a reasonable start). If it goes red too late on a real approval
+prompt, lower it. To switch the guess off entirely, set
+`agents.cursor.confirm_detection = "event"` — Cursor then never goes red, including for
+real prompts. Restart the tray after editing `config.toml` by hand: the running instance
+keeps the values it started with, and saving from **Settings…** before a restart writes
+them back. There is no setting that makes this perfectly accurate — it's a heuristic over
+an agent that gives no real signal, so some false positives/negatives are inherent, not a
+configuration bug.
 
 ## G HUB lights don't change
 
