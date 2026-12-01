@@ -145,10 +145,10 @@ program, which only fires on `agent-turn-complete` — meaning you'll see the li
 documented limitation, not a bug to chase — if you need full fidelity, run Codex inside
 WSL instead.
 
-## Cursor goes red with no question, or never goes red
+## Grok Build (formerly Cursor) goes red with no question, or never goes red
 
-**Cursor has no native "waiting for your approval" hook event at all.** Unlike Claude
-Code (`PermissionRequest`) and Codex (`PermissionRequest`), Cursor's hook payloads never
+**Grok Build has no native "waiting for your approval" hook event at all.** Unlike Claude
+Code (`PermissionRequest`) and Codex (`PermissionRequest`), Grok Build's hook payloads never
 tell you it's sitting on a permission prompt.
 
 TintaView infers it instead: `tool-start` arms a timer for that session; if
@@ -162,7 +162,7 @@ says `stall detected for cursor/<session> -> confirm`.
 If it goes red on long-running commands that aren't actually waiting on you, raise
 `stall_seconds` (20-30 is a reasonable start). If it goes red too late on a real approval
 prompt, lower it. To switch the guess off entirely, set
-`agents.cursor.confirm_detection = "event"` — Cursor then never goes red, including for
+`agents.cursor.confirm_detection = "event"` — Grok Build then never goes red, including for
 real prompts. Restart the tray after editing `config.toml` by hand: the running instance
 keeps the values it started with, and saving from **Settings…** before a restart writes
 them back. There is no setting that makes this perfectly accurate — it's a heuristic over
@@ -280,10 +280,10 @@ rejects it. Lighting is unaffected either way.
 - **Codex CLI**: Codex has no "signed in" concept for usage — this message instead means
   no recent session files were found under `~/.codex/sessions/`. Run a Codex session
   first.
-- **Cursor**: TintaView couldn't find (or read) an access token in Cursor's local
-  `state.vscdb`, or the one it found was rejected — sign in to Cursor normally and it
+- **Grok Build**: TintaView couldn't find (or read) an access token in Grok Build's local
+  `state.vscdb`, or the one it found was rejected — sign in to Grok Build normally and it
   should resolve on the next poll. This path is **unofficial** (see the README) — if
-  signing in doesn't fix it, the underlying Cursor endpoint or token storage may have
+  signing in doesn't fix it, the underlying Grok Build endpoint or token storage may have
   changed since this was written.
 
 Then wait for the next 5-minute poll, or use **Refresh usage** in the tray menu.

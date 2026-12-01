@@ -10,7 +10,7 @@ idle, **yellow** while it's working, and **red, blinking** when it needs you to 
 no agent session is running, devices return to their previous lighting and the tray shows
 the plain TintaView logo. Click the tray icon for a usage panel (5-hour /
 weekly limits, credits, or token totals, depending on the agent). Works with
-**Claude Code**, **Codex CLI**, **Cursor**, **GitHub Copilot CLI** and **Junie CLI**; drives **Razer Chroma**, **Logitech G
+**Claude Code**, **Codex CLI**, **Grok Build** (formerly Cursor), **GitHub Copilot CLI** and **Junie CLI**; drives **Razer Chroma**, **Logitech G
 HUB** or **OpenRGB** devices; runs on **Windows, WSL, Linux and macOS**. The usage panel
 also has a card for **JetBrains AI Assistant** — it doesn't light up (see below), but its
 usage shows up alongside the others.
@@ -24,11 +24,11 @@ usage shows up alongside the others.
 | --- | --- | --- |
 | **Claude Code** | Real events (`PermissionRequest`, plus `Notification` / `permission_prompt` on older builds) | Also covers Claude's multiple-choice questions (`AskUserQuestion`). After updating from a version without `PermissionRequest`, re-run `tintaview setup` to add the hook — the tray says so at startup. |
 | **Codex CLI** | Real event (`PermissionRequest`) | Commands only: Codex's Plan-mode multiple-choice questions fire no `PermissionRequest`, so they don't show as waiting. Hooks are version-gated — see [Troubleshooting](docs/TROUBLESHOOTING.md#codex-hooks-not-firing). Windows-native Codex (not under WSL) falls back to the `notify` program, which only reports idle. |
-| **Cursor** | **Heuristic, not a real event.** Cursor has no "waiting for approval" hook, so TintaView guesses: if a tool starts and nothing else happens for `stall_seconds` (default 8s), it's treated as a stall and turns the light red. This can occasionally be wrong in either direction — see [Troubleshooting](docs/TROUBLESHOOTING.md#cursor-goes-red-with-no-question-or-never-goes-red). |
+| **Grok Build** | **Heuristic, not a real event.** Grok Build has no "waiting for approval" hook, so TintaView guesses: if a tool starts and nothing else happens for `stall_seconds` (default 8s), it's treated as a stall and turns the light red. This can occasionally be wrong in either direction — see [Troubleshooting](docs/TROUBLESHOOTING.md#cursor-goes-red-with-no-question-or-never-goes-red). |
 | **GitHub Copilot CLI** | Real event (`Notification` for a permission prompt or a question) | TintaView's hooks go in a file of their own, `~/.copilot/hooks/tintaview.json`. Needs a recent Copilot CLI (tested on 1.0.94+). In a WSL-split install the hooks go inside the distro, so it's the Copilot you run in WSL that lights up. |
 | **Junie CLI** | Real events: a question Junie asks you (`AskUserQuestion`) and an approval dialog (`PermissionRequest`) both turn the light red; it clears with Junie's next step, a few seconds after you answer. The message for an approval dialog can be sparse (Junie doesn't always say what it is asking). | Junie's hooks are Early Access and only the interactive CLI and `junie "task"` fire them: a Junie running inside a JetBrains IDE isn't seen. Hooks go in `~/.junie/config.json`; the rest of that file is left alone. |
 
-Cursor and Junie CLI can be installed on both Windows and WSL. In a WSL-split install TintaView writes their hooks on **both** sides (each Windows-side one only if the agent is installed on Windows), and `tintaview doctor` reports each side separately.
+Grok Build and Junie CLI can be installed on both Windows and WSL. In a WSL-split install TintaView writes their hooks on **both** sides (each Windows-side one only if the agent is installed on Windows), and `tintaview doctor` reports each side separately.
 
 **JetBrains AI Assistant** is not in that table — it gets no lighting or session
 tracking, only a usage card (see [Usage stats](#usage-stats)): it's an IDE plugin with no
@@ -237,9 +237,9 @@ agent:
   them (ChatGPT-plan sessions); plain token totals over the last 5 hours / 7 days
   otherwise (API-key sessions don't get percentages from Codex at all). Entirely local
   — no network call.
-- **Cursor** — **unofficial**. There is no published personal-usage API, so TintaView
-  reads the access token Cursor already keeps in its local `state.vscdb` and calls the
-  same internal endpoint the Cursor app itself uses. This can break on any Cursor
+- **Grok Build** — **unofficial**. There is no published personal-usage API, so TintaView
+  reads the access token Grok Build already keeps in its local `state.vscdb` and calls the
+  same internal endpoint the Grok Build app itself uses. This can break on any Grok Build
   release with no warning; when it does, the panel just says usage is unavailable —
   lighting is unaffected either way.
 - **JetBrains AI Assistant** — entirely local, no network call and no hooks. TintaView
@@ -266,7 +266,7 @@ panel is drawn rather than when the figures were fetched, so a countdown is righ
 you look at it, not as of the last poll.
 
 That cache covers a bad connection, not a bad login. When an agent's access token has
-expired — Claude Code's OAuth token, Cursor's session — nothing will refresh its numbers
+expired — Claude Code's OAuth token, Grok Build's session — nothing will refresh its numbers
 until you sign in again, so past a couple of poll intervals the section stops showing the
 last figures it managed to fetch and says so instead: *"Claude Code login expired —
 current usage can't be shown. Run `claude` to sign in again."* Signing that agent back in
@@ -408,7 +408,7 @@ Do you want to allow creating the requested empty file at /home/you/x outside th
 | --- | --- |
 | Claude Code | Everything above — commands, file edits, URLs, and multiple-choice questions with their options. |
 | Codex CLI | Commands, with Codex's own sentence for why it is asking. Its Plan-mode questions aren't detected at all yet. |
-| Cursor | *Nothing* — it has no "waiting for approval" hook; TintaView infers that state itself, and the variables are empty. |
+| Grok Build | *Nothing* — it has no "waiting for approval" hook; TintaView infers that state itself, and the variables are empty. |
 
 Updating from an older TintaView? The hook script only starts sending the full request once it
 is reinstalled: run the setup wizard (`tintaview setup`, or tray → **Settings…** → **Open Full
@@ -452,7 +452,7 @@ example above works unchanged in both places.
 ## Notify me when it's done
 
 Start a long task and add *"notify me via phone when it's done"* — nothing else. Claude Code,
-Codex, Cursor and Junie CLI each see a `notify_user` tool from TintaView in every session, and call it
+Codex, Grok Build and Junie CLI each see a `notify_user` tool from TintaView in every session, and call it
 when the task finishes with a sentence of their own ("Migration finished: 142 tables, no
 errors."). The tray shows it as a notification, and **Settings… → Alerts → When an agent
 notifies me** takes a command for everything past the desktop — the Telegram one above works
@@ -487,15 +487,15 @@ each file and a confirmation per agent:
 | --- | --- |
 | Claude Code | `mcpServers.tintaview` in `~/.claude.json`, and `mcp__tintaview__notify_user` in `permissions.allow` of `~/.claude/settings.json` |
 | Codex CLI | `[mcp_servers.tintaview]` in `~/.codex/config.toml`, with `approval_mode = "approve"` for the tool |
-| Cursor | `mcpServers.tintaview` in `~/.cursor/mcp.json` |
+| Grok Build | `mcpServers.tintaview` in `~/.cursor/mcp.json` |
 | Junie CLI | `mcpServers.tintaview` in `~/.junie/mcp/mcp.json` (Junie's docs say the IDE plugin reads the same file) |
 
-Cursor and Junie CLI can be installed on both Windows and WSL; in a WSL-split install the
+Grok Build and Junie CLI can be installed on both Windows and WSL; in a WSL-split install the
 wizard registers the tool on **both** sides (the Windows one only if the agent is installed
 on Windows), and `tintaview doctor` reports each side separately.
 
 The permission entries are there because the call comes at the end of a long task, when
-nobody may be around to approve it. Cursor keeps its approval setting in its own UI and Junie
+nobody may be around to approve it. Grok Build keeps its approval setting in its own UI and Junie
 asks before running an MCP tool, so either may ask the first time. New sessions pick the tool up; one already open doesn't.
 
 It needs the tray: a headless TintaView has nothing to show the message with, and the tool
@@ -558,9 +558,9 @@ written by `tintaview setup` and safe to hand-edit afterwards.
 | `update.check` | `true` | Whether the tray checks GitHub Releases for a newer version. |
 | `agents.enabled` | `["claude"]` | Which agents TintaView watches, **in display order** — this list's order is also the order sections appear in the tray flyout. The wizard sets this for you, in the order you type the agents' numbers. |
 | `agents.<key>.home` | *(adapter default)* | Agent data directory — empty means `~/.claude` / `~/.codex` / `~/.cursor` / `~/.copilot` / `~/.junie`; a UNC path in a WSL-split install. |
-| `agents.<key>.confirm_detection` | `event` | `event` (a real hook fires) or `stall` (heuristic — Cursor's default). |
+| `agents.<key>.confirm_detection` | `event` | `event` (a real hook fires) or `stall` (heuristic — Grok Build's default). |
 | `agents.<key>.stall_seconds` | `8.0` | Only used when `confirm_detection = "stall"`. |
-| `agents.cursor.state_db` | *(auto-detected)* | Path to Cursor's `state.vscdb`; empty auto-detects the platform default. |
+| `agents.cursor.state_db` | *(auto-detected)* | Path to Grok Build's `state.vscdb`; empty auto-detects the platform default. |
 | `agents.jetbrains.quota_path` | *(auto-detected)* | Path to a specific `AIAssistantQuotaManager2.xml` or IDE data directory; empty scans every installed JetBrains IDE and uses the most recently updated one. |
 
 ## Commands
@@ -581,7 +581,7 @@ bare `tintaview` — see [After installing](#after-installing-either-way).
 ## How it works
 
 ```
-Claude Code / Codex CLI / Cursor
+Claude Code / Codex CLI / Grok Build
         │  hook fires on session start/end, prompt submit, tool use, permission prompt
         ▼
 tv-hook.sh / tv-hook.cmd         (~5 ms: sh/cmd + curl, no Python, always exits 0)
@@ -659,9 +659,9 @@ conventions. Read it before changing anything.
 
 MIT — see [LICENSE](LICENSE).
 
-TintaView is not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Cursor
-(Anysphere), JetBrains, or Razer Inc. "Razer", "Chroma" and "Synapse" are trademarks
+TintaView is not affiliated with or endorsed by Anthropic, OpenAI, GitHub, SpaceX
+(Grok Build, formerly Cursor), JetBrains, or Razer Inc. "Razer", "Chroma" and "Synapse" are trademarks
 of Razer Inc. "Claude" and "Claude Code" are trademarks of Anthropic. "Codex" is a
-trademark of OpenAI. "Cursor" is a trademark of Anysphere. "JetBrains" and "AI
+trademark of OpenAI. "Grok Build" and "Cursor" are trademarks of their respective owners. "JetBrains" and "AI
 Assistant" are trademarks of JetBrains s.r.o. "GitHub" and "GitHub Copilot" are
 trademarks of GitHub, Inc.

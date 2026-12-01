@@ -254,7 +254,7 @@ def plan_install(agent_key: str, home: Path, python: str) -> list[HookPlan]:
             data["mcpServers"] = servers
 
         return [_json_plan(agent_key, config_paths(agent_key, home)[0], add_cursor, [
-            note, "Cursor may ask you to approve the tool the first time it runs."])]
+            note, "Grok Build may ask you to approve the tool the first time it runs."])]
     if agent_key == "junie":
         def add_junie(data: dict) -> None:
             servers = data.get("mcpServers")

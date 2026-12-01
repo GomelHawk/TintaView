@@ -108,9 +108,9 @@ def _read_token(db_path: Path) -> str:
         finally:
             con.close()
     except sqlite3.Error as e:
-        raise _TokenError(f"could not read Cursor state DB: {e}") from e
+        raise _TokenError(f"could not read Grok Build state DB: {e}") from e
     if not row or not row[0]:
-        raise _TokenError("no Cursor access token in state DB — not signed in")
+        raise _TokenError("no Grok Build access token in state DB — not signed in")
     value = row[0]
     if isinstance(value, bytes):
         value = value.decode("utf-8", errors="ignore")
@@ -136,7 +136,7 @@ def _decrypt_token(value: str, db_path: Path) -> str:
     try:
         blob = base64.b64decode(value[len(ENCRYPTED_PREFIX):], validate=True)
     except ValueError as e:
-        raise _EncryptedTokenError(f"malformed encrypted Cursor token: {e}") from e
+        raise _EncryptedTokenError(f"malformed encrypted Grok Build token: {e}") from e
     local_state = db_path.parent.parent.parent / "Local State"
     try:
         return safe_storage.decrypt(blob, local_state)

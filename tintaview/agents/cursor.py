@@ -19,7 +19,7 @@ from .base import AgentAdapter, HookBinding, register
 
 class CursorAdapter(AgentAdapter):
     key = "cursor"
-    display_name = "Cursor"
+    display_name = "Grok Build"
     session_id_field = "conversation_id"
     default_confirm_detection = "stall"
 
@@ -61,7 +61,7 @@ class CursorAdapter(AgentAdapter):
 
     def setup_notes(self) -> list[str]:
         return [
-            "Cursor has no 'waiting for approval' hook event — confirm is inferred by "
+            "Grok Build has no 'waiting for approval' hook event — confirm is inferred by "
             "the stall detector (no tool-end within stall_seconds of tool-start), not "
             "by a native binding.",
         ]

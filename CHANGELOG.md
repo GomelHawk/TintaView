@@ -4,6 +4,18 @@ What changed for people using TintaView, newest first. Each version's section is
 text of its [GitHub Release](https://github.com/GomelHawk/TintaView/releases). Releases
 before 0.5.0 are described only there.
 
+## 1.2.1 — 2026-12-01
+
+- **Cursor is now called Grok Build** everywhere in TintaView, following the app's rename,
+  and its badge in the usage panel is now a stack of blocks.
+  Nothing to set up again: your existing hooks, settings and usage figures keep working.
+- **Updating no longer leaves Linux without a tray icon for a minute and a half.** An
+  update started from the tray now restarts it right away.
+- **Settings no longer blocks the other windows.** With Settings open you can still open
+  the usage panel, About and the diagnostics report.
+- **This update downloads the interface toolkit again** (a security and bug-fix update,
+  over 100 MB), so it takes a few minutes rather than seconds.
+
 ## 1.2.0 — 2026-11-12
 
 - **Security fixes — please update.** A full review found ways for a web page, a downloaded

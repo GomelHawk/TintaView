@@ -998,7 +998,7 @@ class TestCursor:
         assert seen_auth["header"] == f"Bearer {self.TOKEN}"
 
         # Two quotas, exactly as Cursor's own usage screen shows them.
-        assert [r.label for r in result.rows] == ["Cursor Models", "Other Models"]
+        assert [r.label for r in result.rows] == ["Grok Build Models", "Other Models"]
         cursor_models, other_models = result.rows
         assert cursor_models.pct == pytest.approx(5.4377, abs=1e-3)
         assert other_models.pct == 0.0
@@ -1106,7 +1106,7 @@ class TestCursor:
 
     def test_on_demand_with_a_fixed_limit_is_a_bar_of_used_over_limit(self):
         rows = cursor_mod._parse_usage({"planUsage": self.PLAN, "spendLimitUsage": self.FIXED})
-        assert [r.label for r in rows] == ["Cursor Models", "Other Models", "On-Demand"]
+        assert [r.label for r in rows] == ["Grok Build Models", "Other Models", "On-Demand"]
         on_demand = rows[-1]
         assert on_demand.kind == "credits"
         assert on_demand.right == "$1.45 / $50.00"
@@ -1131,7 +1131,7 @@ class TestCursor:
         payload = {"planUsage": self.PLAN}
         if spend is not None:
             payload["spendLimitUsage"] = spend
-        assert [r.label for r in cursor_mod._parse_usage(payload)] == ["Cursor Models", "Other Models"]
+        assert [r.label for r in cursor_mod._parse_usage(payload)] == ["Grok Build Models", "Other Models"]
 
     def test_on_demand_alone_is_not_a_recognised_payload(self):
         """Without the plan's own quotas the response is still one the parser doesn't
@@ -1966,7 +1966,7 @@ class TestAuthErrorCachePolicy:
         cache = UsageCache(path=tmp_path / "cache.json")
         cache.update(UsageResult(
             agent="claude",
-            rows=[UsageRow(label="Cursor Models", pct=62.0,
+            rows=[UsageRow(label="Grok Build Models", pct=62.0,
                             reset_at=time.time() + 12 * 86400,  # cycle ends in 12 days
                             reset_style=fmt.RESET_DATE)],
             source="official",
@@ -2021,7 +2021,7 @@ class TestAuthErrorCachePolicy:
         cache = UsageCache(path=tmp_path / "cache.json")
         cache.update(UsageResult(
             agent="claude",
-            rows=[UsageRow(label="Cursor Models", pct=62.0,
+            rows=[UsageRow(label="Grok Build Models", pct=62.0,
                             reset_at=time.time() + 12 * 86400, reset_style=fmt.RESET_DATE)],
             source="official",
             fetched_at=time.time() - 30 * 3600,
@@ -2052,7 +2052,7 @@ class TestAuthErrorCachePolicy:
         cache = UsageCache(path=tmp_path / "cache.json")
         cache.update(UsageResult(
             agent="cursor",
-            rows=[UsageRow(label="Cursor Models", pct=2.74,
+            rows=[UsageRow(label="Grok Build Models", pct=2.74,
                             reset_at=time.time() + 12 * 86400, reset_style=fmt.RESET_DATE),
                   UsageRow(label="Other Models", pct=0.0, right="$12.33 included")],
             source="official",
@@ -2244,7 +2244,7 @@ class TestResetTextIsWordedAtRenderTime:
         """Cursor's half: the panel read "Resets 6 Sep" on 7 Sep. The date itself is
         still shown (it is the cycle end, and that is what Cursor reports), but it is
         now derived from an instant the renderer can compare against today."""
-        row = UsageRow(label="Cursor Models", pct=17.32,
+        row = UsageRow(label="Grok Build Models", pct=17.32,
                         reset_at=datetime(2026, 9, 6, 12, 0, tzinfo=UTC).timestamp(),
                         reset_style=fmt.RESET_DATE)
         self._clock(monkeypatch, datetime(2026, 9, 7, 11, 58, tzinfo=UTC))

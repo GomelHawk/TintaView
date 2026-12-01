@@ -26,7 +26,7 @@ from PySide6.QtCore import QRectF, Qt
 _BADGE_COLORS = {
     "claude": QtGui.QColor("#D2795A"),
     "codex": QtGui.QColor("#3FBF9F"),
-    "cursor": QtGui.QColor("#4FA6E8"),
+    "cursor": QtGui.QColor("#2E2F33"),
     "jetbrains": QtGui.QColor("#9B59F6"),
     "copilot": QtGui.QColor("#6E5BFF"),
 }
@@ -68,17 +68,16 @@ def _draw_codex_glyph(p: QtGui.QPainter, r: QRectF) -> None:
     p.drawPolygon(hexagon)
 
 
-def _draw_cursor_glyph(p: QtGui.QPainter, r: QRectF) -> None:
-    # A generic mouse-pointer arrow — literally what "cursor" means, not the product's
-    # actual wordmark/icon.
-    x, y, w, h = r.x(), r.y(), r.width(), r.height()
-    arrow = QtGui.QPolygonF([
-        QtCore.QPointF(x + w * 0.30, y + h * 0.18), QtCore.QPointF(x + w * 0.30, y + h * 0.82),
-        QtCore.QPointF(x + w * 0.48, y + h * 0.64), QtCore.QPointF(x + w * 0.60, y + h * 0.86),
-        QtCore.QPointF(x + w * 0.70, y + h * 0.80), QtCore.QPointF(x + w * 0.58, y + h * 0.58),
-        QtCore.QPointF(x + w * 0.78, y + h * 0.52),
-    ])
-    p.drawPolygon(arrow)
+def _draw_build_glyph(p: QtGui.QPainter, r: QRectF) -> None:
+    # Stacked blocks (1-2-3) for Grok Build — an original shape, not the product's mark.
+    s, gap = r.width() * 0.26, r.width() * 0.1
+    cx, bottom = r.center().x(), r.center().y() + (3 * s + 2 * gap) / 2
+    for row, count in enumerate((3, 2, 1)):
+        p.setBrush(QtGui.QColor(("#8E8F95", "#BDBEC3", "#F2F2F5")[row]))  # gray, light on top
+        y = bottom - (row + 1) * s - row * gap
+        x0 = cx - (count * s + (count - 1) * gap) / 2
+        for i in range(count):
+            p.drawRoundedRect(QRectF(x0 + i * (s + gap), y, s, s), s * 0.2, s * 0.2)
 
 
 def _draw_jetbrains_glyph(p: QtGui.QPainter, r: QRectF) -> None:
@@ -105,7 +104,7 @@ def _draw_copilot_glyph(p: QtGui.QPainter, r: QRectF) -> None:
 _BADGE_GLYPHS = {
     "claude": _draw_claude_glyph,
     "codex": _draw_codex_glyph,
-    "cursor": _draw_cursor_glyph,
+    "cursor": _draw_build_glyph,
     "jetbrains": _draw_jetbrains_glyph,
     "copilot": _draw_copilot_glyph,
 }

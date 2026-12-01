@@ -187,7 +187,7 @@ def _step_welcome() -> None:
     print("TintaView setup")
     print("=" * 64)
     print(
-        "TintaView watches Claude Code, Codex CLI and Cursor while you work and turns "
+        "TintaView watches Claude Code, Codex CLI and Grok Build while you work and turns "
         "that into one simple status light: green when idle, yellow while the agent is "
         "busy, red when it's waiting on you.\n"
         "\n"
