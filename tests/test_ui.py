@@ -1790,10 +1790,11 @@ def test_unattended_and_long_running_update_news_does_balloon(tray, monkeypatch)
         )
 
     app_instance._updates.on_update_available("9.9.9", "1.0.0")  # startup check, unattended
-    app_instance._updates.on_update_installed(0)  # an install that ended minutes later
-    app_instance._updates.on_update_installed(1)  # ...and one that failed just as late
+    app_instance._updates.on_update_installed(1)  # an install that failed minutes later
+    # Success is silent: on Windows 0 means "installer launched", not "installed".
+    app_instance._updates.on_update_installed(0)
 
-    assert len(balloons) == 3
+    assert len(balloons) == 2
     assert all(title == "TintaView" for title, _ in balloons)
     assert boxes == [], "a modal dialog stole focus for news the user wasn't waiting for"
 

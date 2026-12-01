@@ -113,10 +113,15 @@ class UpdateFlow(QtCore.QObject):
         waiting for" than the success is — a modal warning stealing focus that late is
         the interruption the docstring's rule exists to prevent. The wording carries the
         next step (`tintaview update` in a terminal) either way.
+
+        Success says nothing. On Windows `run_update` returns 0 the moment the installer
+        is *launched*, minutes before it is done, and the installer stops and restarts this
+        tray itself — a balloon saying "installed, restart TintaView" had users quit
+        mid-install. The new version announces itself (`_announce_new_version`), and the
+        "installing" balloon already said it would close and come back.
         """
+        if code == 0:
+            return
         self.tray.showMessage(
-            "TintaView",
-            t("tray.update.installed") if code == 0 else t("tray.update.failed"),
-            QtWidgets.QSystemTrayIcon.Information if code == 0 else QtWidgets.QSystemTrayIcon.Warning,
-            15000,
+            "TintaView", t("tray.update.failed"), QtWidgets.QSystemTrayIcon.Warning, 15000,
         )
