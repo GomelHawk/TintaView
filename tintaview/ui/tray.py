@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -1086,7 +1087,8 @@ class TrayApp(QtCore.QObject):
         self._usage_results = {k: self._usage_results[k] for k in keys}
 
     def _attach_menu(self) -> None:
-        """Give the icon its right-click menu — on macOS by hand, everywhere else by Qt.
+        """Give the icon its right-click menu — by hand on macOS and GNOME's X11 tray,
+        by Qt everywhere else.
 
         macOS opens a status item's attached menu on *every* click, left included: with a
         menu assigned, NSStatusBarButtonCell intercepts the mouse-down to pop it up, and Qt
@@ -1094,16 +1096,30 @@ class TrayApp(QtCore.QObject):
         `updateMenu`). A left click would open the menu, not the usage panel. With no menu
         assigned Qt reports clean clicks — left `Trigger`, right `Context` — so on macOS the
         menu is popped up from `_on_activated` instead, exactly as Windows behaves.
+
+        GNOME's X11 tray needs the same split for a different reason: Qt pops an attached
+        menu at `QSystemTrayIcon.geometry()`, and on a scaled display that rectangle is
+        half the visual icon (see `_visual_tray_geometry`). Measured: right-click menu at
+        physical +1264+64, the centre of the screen, while the icon sat at 1246,0.
         """
-        if sys.platform == "darwin":
+        if self._places_menu_itself():
             self.tray.setContextMenu(None)
         else:
             self.tray.setContextMenu(self._menu)
 
+    def _places_menu_itself(self) -> bool:
+        """True when Qt must not own the context menu."""
+        if sys.platform == "darwin":
+            return True
+        return (
+            QtGui.QGuiApplication.platformName() == "xcb"
+            and "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
+        )
+
     def _on_activated(self, reason: QtWidgets.QSystemTrayIcon.ActivationReason) -> None:
         if reason == QtWidgets.QSystemTrayIcon.Context:
-            if sys.platform == "darwin":
-                self._menu.popup(QtGui.QCursor.pos())
+            if self._places_menu_itself():
+                self._menu.popup(self._menu_anchor())
             return  # elsewhere the attached context menu handles right-click
         if reason != QtWidgets.QSystemTrayIcon.Trigger:
             return
@@ -1145,7 +1161,7 @@ class TrayApp(QtCore.QObject):
         empty one, and that keeps the cursor. The edge nearest the screen's middle is
         the anchor, so the card opens above a bottom taskbar and below a top bar.
         """
-        rect = self.tray.geometry()
+        rect = _visual_tray_geometry(self.tray.geometry())
         if rect.isValid() and not rect.isEmpty():
             screen = QtGui.QGuiApplication.screenAt(rect.center())
             if screen is not None:
@@ -1153,6 +1169,172 @@ class TrayApp(QtCore.QObject):
                 y = rect.top() if bottom_half else rect.bottom()
                 return QtCore.QPoint(rect.center().x(), y)
         return QtGui.QCursor.pos()
+
+    def _menu_anchor(self) -> QtCore.QPoint:
+        """Where the context menu opens when this tray pops it up itself.
+
+        The visual icon rectangle, so a halved XWayland geometry cannot park the menu
+        in the middle of the screen. macOS keeps the cursor: that is where its own
+        status-item menu opens, and the XWayland scale bug does not apply there.
+        """
+        if sys.platform == "darwin":
+            return QtGui.QCursor.pos()
+        rect = _visual_tray_geometry(self.tray.geometry())
+        if rect.isValid() and not rect.isEmpty():
+            screen = QtGui.QGuiApplication.screenAt(rect.center())
+            if screen is not None:
+                bottom_half = rect.center().y() > screen.geometry().center().y()
+                y = rect.top() if bottom_half else rect.bottom()
+                return QtCore.QPoint(rect.left(), y)
+        return QtGui.QCursor.pos()
+
+
+#: GNOME's default panel icon, in logical pixels. Used only when the shell cannot
+#: report the visible rectangle: a scaled XWayland tray then reports a smaller icon.
+_GNOME_PANEL_ICON = 16
+
+
+def _scale_halved_tray_geometry(
+    rect: QtCore.QRect,
+    *,
+    dpr: float,
+    platform: str,
+    screen: QtCore.QRect | None = None,
+) -> QtCore.QRect:
+    """Undo the double scale on a GNOME XWayland tray icon. Pure, for the tests.
+
+    Used only when the shell cannot say where the icon is. A correctly placed
+    icon is already full size; a rectangle divided by 1.25, 1.5 or 2 is narrower
+    than the default 16 px panel icon, so the same check covers every scale.
+    """
+    if not rect.isValid() or rect.isEmpty():
+        return rect
+    if platform != "xcb" or dpr <= 1.0 or rect.width() >= _GNOME_PANEL_ICON:
+        return rect
+    scaled = QtCore.QRect(
+        round(rect.x() * dpr),
+        round(rect.y() * dpr),
+        max(1, round(rect.width() * dpr)),
+        max(1, round(rect.height() * dpr)),
+    )
+    if screen is not None and (
+        scaled.center().x() > screen.right() or scaled.center().y() > screen.bottom()
+    ):
+        return rect
+    return scaled
+
+
+#: Run out of process: AT-SPI calls `abort()` when it cannot reach the
+#: accessibility bus, and a tray click must never take the process down with it.
+#: The venv has no gi, so the helper adds the system dist-packages path.
+_ATSPI_TRAY_GEOMETRY = r"""
+import os, sys
+for path in (
+    "/usr/lib/python3/dist-packages",
+    f"/usr/lib/python{sys.version_info.major}.{sys.version_info.minor}/dist-packages",
+    "/usr/lib64/python3/dist-packages",
+):
+    if os.path.isdir(path) and path not in sys.path:
+        sys.path.append(path)
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+Atspi.init()
+desktop = Atspi.get_desktop(0)
+found = None
+
+def walk(node, depth=0):
+    global found
+    if found or node is None or depth > 14:
+        return
+    try:
+        name = node.get_name() or ""
+    except Exception:
+        return
+    if name == "tintaview":
+        extents = node.get_extents(Atspi.CoordType.SCREEN)
+        if extents.width > 0 and extents.height > 0:
+            found = (int(extents.x), int(extents.y), int(extents.width), int(extents.height))
+        return
+    try:
+        count = node.get_child_count()
+    except Exception:
+        return
+    for index in range(min(count, 80)):
+        try:
+            walk(node.get_child_at_index(index), depth + 1)
+        except Exception:
+            continue
+
+for index in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(index)
+    try:
+        if (app.get_name() or "") == "gnome-shell":
+            walk(app)
+    except Exception:
+        continue
+if found:
+    print("%d %d %d %d" % found)
+"""
+
+
+def _shell_tray_geometry() -> QtCore.QRect:
+    """Where GNOME actually draws the TintaView tray icon, in logical pixels.
+
+    Qt's X11 geometry is the wrong source on a scaled GNOME session: the shell
+    places the XEmbed window at the logical position as if those numbers were
+    physical pixels. The icon the user sees is a gnome-shell actor, and AT-SPI
+    reports that actor's rectangle at every scale. Empty when this is not GNOME,
+    the helper cannot run, or the icon is not on the panel.
+    """
+    if sys.platform != "linux":
+        return QtCore.QRect()
+    if "GNOME" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+        return QtCore.QRect()
+    try:
+        out = subprocess.run(
+            [sys.executable, "-c", _ATSPI_TRAY_GEOMETRY],
+            capture_output=True, text=True, timeout=1.5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        log.debug("could not ask AT-SPI for the tray icon position", exc_info=True)
+        return QtCore.QRect()
+    parts = out.stdout.split()
+    if out.returncode != 0 or len(parts) != 4:
+        return QtCore.QRect()
+    try:
+        x, y, width, height = (int(part) for part in parts)
+    except ValueError:
+        return QtCore.QRect()
+    if width <= 0 or height <= 0:
+        return QtCore.QRect()
+    return QtCore.QRect(x, y, width, height)
+
+
+def _visual_tray_geometry(rect: QtCore.QRect) -> QtCore.QRect:
+    """The icon rectangle the user actually sees, in Qt logical pixels.
+
+    On GNOME the shell's own rectangle is the source of truth, at every scale:
+    measured at 200%, AT-SPI places the icon at (1246, 0) while
+    `QSystemTrayIcon.geometry()` returns (627, 4). Other desktops keep Qt's
+    rectangle. When the shell cannot be asked, a too-small XWayland rectangle is
+    multiplied back by the scale.
+    """
+    shell = _shell_tray_geometry()
+    if shell.isValid() and not shell.isEmpty():
+        return shell
+    screen = (
+        QtGui.QGuiApplication.screenAt(rect.center())
+        or QtGui.QGuiApplication.primaryScreen()
+    )
+    dpr = float(screen.devicePixelRatio()) if screen is not None else 1.0
+    area = screen.geometry() if screen is not None else None
+    return _scale_halved_tray_geometry(
+        rect,
+        dpr=dpr,
+        platform=QtGui.QGuiApplication.platformName(),
+        screen=area,
+    )
 
 
 def _register_windows_identity() -> None:

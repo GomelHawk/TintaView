@@ -613,6 +613,9 @@ def tray(qapp, monkeypatch, tmp_path):
     # And the startup hook check, which would read the developer's own agent configs
     # (and on a WSL-split box call wsl.exe). Its worker is exercised directly below.
     monkeypatch.setattr(tray_mod.HookCheckWorker, "fetch", lambda self: None)
+    # The live GNOME session would otherwise hand the real panel icon to every
+    # anchor test, and the mocked Qt rectangle would never be consulted.
+    monkeypatch.setattr(tray_mod, "_shell_tray_geometry", lambda: QtCore.QRect())
 
     cfg = Config()
     cfg.enabled_agents = ["claude", "codex"]
@@ -3311,6 +3314,7 @@ def mac_tray(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(tray_mod.StatsWorker, "fetch", lambda self: None)
     monkeypatch.setattr(workers_mod.UpdateCheckWorker, "fetch", lambda self: None)
     monkeypatch.setattr(tray_mod.HookCheckWorker, "fetch", lambda self: None)
+    monkeypatch.setattr(tray_mod, "_shell_tray_geometry", lambda: QtCore.QRect())
     app_instance = TrayApp(Config(), _FakeServer(), qapp)
     yield app_instance
     for timer in (app_instance.state_timer, app_instance.usage_timer,
@@ -3345,8 +3349,43 @@ def test_other_platforms_keep_the_attached_menu(tray, monkeypatch, platform):
     """Pinned to each platform: the suite also runs on macOS, where none is attached."""
     app_instance, _ = tray
     monkeypatch.setattr(tray_mod.sys, "platform", platform)
+    monkeypatch.setattr(tray_mod.QtGui.QGuiApplication, "platformName",
+                        staticmethod(lambda: "offscreen"))
     app_instance._attach_menu()
     assert app_instance.tray.contextMenu() is app_instance._menu
+
+
+def test_gnome_xcb_attaches_no_menu_so_qt_cannot_place_it_from_halved_geometry(
+        tray, monkeypatch):
+    """Qt pops an attached menu at QSystemTrayIcon.geometry(); on GNOME 50 at 200%
+    that rectangle is half the visual icon, and the menu opened in the screen centre.
+    Measured: menu at physical +1264+64, icon at 1246,0."""
+    app_instance, _ = tray
+    monkeypatch.setattr(tray_mod.sys, "platform", "linux")
+    monkeypatch.setattr(tray_mod.QtGui.QGuiApplication, "platformName",
+                        staticmethod(lambda: "xcb"))
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+    app_instance._attach_menu()
+    assert app_instance.tray.contextMenu() is None
+
+
+def test_gnome_xcb_right_click_pops_the_menu_at_the_visual_icon(tray, monkeypatch):
+    app_instance, _ = tray
+    monkeypatch.setattr(tray_mod.sys, "platform", "linux")
+    monkeypatch.setattr(tray_mod.QtGui.QGuiApplication, "platformName",
+                        staticmethod(lambda: "xcb"))
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+    app_instance._attach_menu()
+    halved = QtCore.QRect(627, 4, 8, 8)
+    monkeypatch.setattr(app_instance.tray, "geometry", lambda: halved)
+    screen = QtGui.QGuiApplication.primaryScreen().geometry()
+    visual = QtCore.QRect(screen.right() - 40, screen.top() + 2, 16, 16)
+    monkeypatch.setattr(tray_mod, "_visual_tray_geometry", lambda rect: visual)
+    shown: list = []
+    monkeypatch.setattr(app_instance._menu, "popup", lambda pos: shown.append(pos))
+    app_instance._on_activated(QtWidgets.QSystemTrayIcon.Context)
+    assert shown == [QtCore.QPoint(visual.left(), visual.bottom())]
+    assert not app_instance.flyout.isVisible()
 
 
 # --------------------------------------------------------------------------- panel anchor
@@ -3388,6 +3427,64 @@ def test_an_icon_with_no_known_position_keeps_the_cursor(tray, monkeypatch):
     monkeypatch.setattr(tray_mod.QtGui.QCursor, "pos",
                         staticmethod(lambda: QtCore.QPoint(123, 456)))
     assert app_instance._flyout_anchor() == QtCore.QPoint(123, 456)
+
+
+def test_a_halved_xwayland_icon_is_scaled_back_to_the_visual_position():
+    """GNOME 50 at 200% placed the XEmbed window at the logical coordinates as
+    physical pixels; Qt then halved them, and the panel opened in the screen centre.
+    Measured: visual icon at x=1246, Qt geometry at x=627."""
+    halved = QtCore.QRect(627, 4, 8, 8)
+    screen = QtCore.QRect(0, 0, 1536, 864)
+    scaled = tray_mod._scale_halved_tray_geometry(
+        halved, dpr=2.0, platform="xcb", screen=screen)
+    assert scaled == QtCore.QRect(1254, 8, 16, 16)
+
+
+def test_a_full_size_tray_icon_is_not_scaled_again():
+    full = QtCore.QRect(1246, 0, 16, 16)
+    screen = QtCore.QRect(0, 0, 1536, 864)
+    assert tray_mod._scale_halved_tray_geometry(
+        full, dpr=2.0, platform="xcb", screen=screen) == full
+
+
+def test_tray_geometry_is_unchanged_at_scale_1_or_off_xcb():
+    rect = QtCore.QRect(627, 4, 8, 8)
+    screen = QtCore.QRect(0, 0, 1536, 864)
+    assert tray_mod._scale_halved_tray_geometry(
+        rect, dpr=1.0, platform="xcb", screen=screen) == rect
+    assert tray_mod._scale_halved_tray_geometry(
+        rect, dpr=2.0, platform="wayland", screen=screen) == rect
+
+
+@pytest.mark.parametrize(
+    ("dpr", "halved", "expected"),
+    [
+        (1.25, QtCore.QRect(996, 3, 12, 12), QtCore.QRect(1245, 4, 15, 15)),
+        (1.5, QtCore.QRect(830, 4, 10, 10), QtCore.QRect(1245, 6, 15, 15)),
+        (2.0, QtCore.QRect(627, 4, 8, 8), QtCore.QRect(1254, 8, 16, 16)),
+    ],
+)
+def test_a_downscaled_xwayland_icon_is_restored_at_every_scale(dpr, halved, expected):
+    """The shell reports the visible icon; this fallback is only for when it cannot.
+    A 16 px icon divided by 1.25, 1.5 or 2 is always narrower than 16 logical px."""
+    screen = QtCore.QRect(0, 0, 1536, 864)
+    assert tray_mod._scale_halved_tray_geometry(
+        halved, dpr=dpr, platform="xcb", screen=screen) == expected
+
+
+def test_the_shell_icon_rectangle_is_preferred_over_qt(tray, monkeypatch):
+    """AT-SPI reports where GNOME drew the icon; Qt's XWayland rectangle can be
+    anywhere from full size to divided by the scale."""
+    app_instance, _ = tray
+    screen = QtGui.QGuiApplication.primaryScreen().geometry()
+    visual = QtCore.QRect(screen.right() - 40, screen.top(), 36, 32)
+    monkeypatch.setattr(tray_mod, "_shell_tray_geometry", lambda: visual)
+    monkeypatch.setattr(app_instance.tray, "geometry",
+                        lambda: QtCore.QRect(627, 4, 8, 8))
+    monkeypatch.setattr(tray_mod.QtGui.QCursor, "pos",
+                        staticmethod(lambda: QtCore.QPoint(5, 5)))
+    assert tray_mod._visual_tray_geometry(app_instance.tray.geometry()) == visual
+    assert app_instance._flyout_anchor() == QtCore.QPoint(visual.center().x(), visual.bottom())
 
 
 # --- the live config is shared across threads: changed by replacement, never in place ---

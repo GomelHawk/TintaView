@@ -267,6 +267,30 @@ rather not deal with this at all, run headless (`tintaview run --headless`, or i
 with `install.sh --headless`) — status and lighting still work, you just lose the tray
 icon and usage panel.
 
+## GNOME: a click opens the menu instead of the usage panel
+
+On GNOME a **left click** should open the usage panel and a **right click** the menu,
+as on Windows. That needs an X11 tray icon, and Qt can only create one when its X11
+libraries are installed. Without them TintaView falls back to a D-Bus icon: GNOME
+opens the menu on a click, and the usage panel opens on a **double click** (or by
+starting TintaView again from the applications menu).
+
+`tintaview doctor` (and **Run diagnostics** in the tray menu) reports this as:
+
+```
+[WARN] ENVIRONMENT    GNOME: Qt X11 libraries missing (…) — a click on the tray icon opens the menu instead of the usage panel
+```
+
+The libraries can disappear after `apt autoremove` if they were only present as
+another program's dependency. Install the packages the WARN names, for example:
+
+```sh
+sudo apt install libxcb-xkb1 libxkbcommon-x11-0
+```
+
+Then quit TintaView from its menu and start it again from the applications menu.
+Lighting and agent hooks are unaffected.
+
 ## Usage shows "login expired" / "not signed in" (per agent)
 
 The section shows no figures, just a line like *"Claude Code login expired — current
@@ -298,6 +322,49 @@ answer available, and the next poll will probably fix it. An expired login is no
 no poll will refresh those figures until you sign in, so once they are more than a couple
 of poll intervals old the section drops them rather than letting Friday's numbers read as
 today's. Figures fetched moments before the token died are still shown.
+
+## Grok Build usage says "Couldn't refresh"
+
+The Grok Build section still shows figures, with a muted line like *"Couldn't refresh —
+usage from 7d ago."* Those numbers are the last successful poll, not a live reading.
+**Run diagnostics** (or `tintaview doctor`) reports this as a `STATS` warning:
+
+```
+[WARN] STATS          Grok Build: saved login is encrypted and can't be read (…)
+```
+
+Grok Build can store its access token encrypted (`cursor.storage.authTokenEncryptionAtRest`).
+TintaView has to decrypt that value before it can ask for usage. A new sign-in writes
+another encrypted token, so the same read still fails. Lighting is unaffected.
+
+What to do depends on the system:
+
+- **Linux (GNOME and other libsecret desktops):** install the tool TintaView uses to
+  read the login keyring, then restart TintaView.
+
+  ```sh
+  sudo apt install libsecret-tools          # Debian/Ubuntu
+  sudo dnf install libsecret                # Fedora
+  sudo pacman -S --needed libsecret         # Arch
+  ```
+
+  `secret-tool` is the program that reads the keyring; `gnome-keyring` stores the item.
+  After installing, quit TintaView from its menu and start it again from the applications
+  menu. Then wait for the next poll, or use **Refresh usage**.
+- **Linux (KDE):** install `kwallet-query` if that is the keyring Grok Build used, unlock
+  KWallet, and restart TintaView.
+- **Linux, tools already installed:** unlock the login keyring (GNOME Passwords and Keys,
+  or KWallet), confirm Grok Build is signed in, and restart TintaView. A locked keyring
+  looks the same as a missing tool.
+- **macOS:** in Keychain Access, allow access to the **Cursor Safe Storage** item, then
+  restart TintaView.
+- **Windows:** run TintaView as the same Windows user who is signed into Grok Build, and
+  check that Grok Build's `Local State` file is readable.
+
+If the warning is gone and the section still says "Couldn't refresh", the cause is a
+network error or a rate limit — wait for the next poll. If the section instead says
+Grok Build encrypts its saved login and usage can't be shown, there were no cached
+figures to keep on screen; the same steps above still apply.
 
 ## Part of the interface is still in English
 
