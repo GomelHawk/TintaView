@@ -1050,6 +1050,35 @@ class TestCursor:
         assert seen["local_state"] == tmp_path / "Cursor" / "Local State"
         assert seen["blob"].startswith(b"v10")
 
+    def test_saved_login_status_reports_an_encrypted_token_without_returning_it(
+            self, tmp_path, monkeypatch):
+        """Doctor asks this so a cache hit cannot hide an unreadable encrypted login.
+        The status carries a reason, never the token."""
+        db_path = tmp_path / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        _make_state_db(db_path, self.ENCRYPTED)
+        monkeypatch.setattr(cursor_mod.safe_storage, "decrypt",
+                             lambda blob, local_state: self.TOKEN)
+        status, detail = cursor_mod.saved_login_status(AgentConfig(state_db=str(db_path)))
+        assert status == cursor_mod.LOGIN_ENCRYPTED_OK
+        assert self.TOKEN not in detail
+        assert self.ENCRYPTED not in detail
+
+        monkeypatch.setattr(
+            cursor_mod.safe_storage, "decrypt",
+            lambda blob, local_state: (_ for _ in ()).throw(
+                cursor_mod.safe_storage.SafeStorageError("no keyring")))
+        status, detail = cursor_mod.saved_login_status(AgentConfig(state_db=str(db_path)))
+        assert status == cursor_mod.LOGIN_ENCRYPTED_UNREADABLE
+        assert "no keyring" in detail
+        assert self.TOKEN not in detail
+        assert self.ENCRYPTED not in detail
+
+        _make_state_db(tmp_path / "plain.vscdb", self.TOKEN)
+        status, detail = cursor_mod.saved_login_status(
+            AgentConfig(state_db=str(tmp_path / "plain.vscdb")))
+        assert status == cursor_mod.LOGIN_PLAIN
+        assert self.TOKEN not in detail
+
     def test_an_undecryptable_token_is_not_a_sign_out(self, tmp_path, monkeypatch):
         """No `Local State` (or not Windows): report it, keep it `transient`, and never
         send the ciphertext. Signing in again would only encrypt a new token."""

@@ -294,6 +294,17 @@ def test_missing_x11_libraries_are_offered_not_just_warned(sh: str):
         assert manager in sh
 
 
+def test_doctor_checks_every_x11_library_the_installer_offers(sh: str):
+    """`doctor` and `install.sh` have to name the same sonames: a library the installer
+    never offers is one `doctor` cannot tell the user to install, and the reverse is a
+    WARN the installer already claimed to have fixed."""
+    from tintaview.install.doctor import QT_XCB_LIBS
+
+    for soname, apt, dnf, pacman in QT_XCB_LIBS:
+        row = f"{soname}:{apt}:{dnf}:{pacman}"
+        assert row in sh, row
+
+
 def test_install_sh_stops_the_tray_before_the_wizard_like_install_ps1(sh: str, ps1: str):
     """install.ps1 calls Stop-RunningApp before its wizard. Stopping after it let the
     wizard restart the old tray first, so it was started twice (seen in a real log)."""

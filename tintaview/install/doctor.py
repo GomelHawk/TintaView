@@ -9,7 +9,7 @@ output is treated as a bug in this module, not an acceptable diagnostic.
 Checks run in a fixed order, roughly cheapest/most-fundamental first, so an early
 failure (bad config) doesn't get buried under a wall of downstream noise caused by it:
 
-    1. ENVIRONMENT   — platform/mode/python/version, autostart
+    1. ENVIRONMENT   — platform/mode/python/version, autostart, GNOME X11 tray libraries
     2. CONFIG        — does it exist, does it parse, what's enabled
     3. DAEMON        — is the broker actually answering, and is it really TintaView
     4. ENGINE        — which lighting backends probe OK, and why the others don't
@@ -17,7 +17,8 @@ failure (bad config) doesn't get buried under a wall of downstream noise caused 
     6. AGENT HOOKS   — per-agent install status (+ Codex's feature flag)
     6b. NOTIFY TOOL  — the notify_user MCP server, registered per agent (optional)
     6c. KEEP AWAKE / SOUND — can the tray's keep-awake and custom chime work here
-    7. STATS         — can each agent's usage provider produce rows
+    7. STATS         — can each agent's usage provider produce rows, and can Grok Build's
+                     saved login be read when it is encrypted at rest
     8. LIVE HOOK TEST (--verbose only) — an interactive, best-effort real-event check
     9. PAINT (--paint only) — open the configured engine, cycle colours, ask "did you see it?"
 
@@ -28,10 +29,12 @@ never take the rest of the report down with it.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 import os
 import platform
+import shutil
 import sys
 import time
 import tomllib
@@ -53,6 +56,20 @@ log = logging.getLogger(__name__)
 
 _HTTP_TIMEOUT = 2.0
 _LIVE_TEST_SECONDS = 30.0
+
+#: Qt's xcb platform plugin, which GNOME needs for the X11 tray icon that lets a left
+#: click open the usage panel. Same sonames and packages as `packaging/install.sh`.
+#: Columns: soname, apt, dnf, pacman.
+QT_XCB_LIBS: tuple[tuple[str, str, str, str], ...] = (
+    ("libxcb-cursor.so.0", "libxcb-cursor0", "xcb-util-cursor", "xcb-util-cursor"),
+    ("libxcb-icccm.so.4", "libxcb-icccm4", "xcb-util-wm", "xcb-util-wm"),
+    ("libxcb-image.so.0", "libxcb-image0", "xcb-util-image", "xcb-util-image"),
+    ("libxcb-keysyms.so.1", "libxcb-keysyms1", "xcb-util-keysyms", "xcb-util-keysyms"),
+    ("libxcb-render-util.so.0", "libxcb-render-util0", "xcb-util-renderutil",
+     "xcb-util-renderutil"),
+    ("libxcb-xkb.so.1", "libxcb-xkb1", "libxcb", "libxcb"),
+    ("libxkbcommon-x11.so.0", "libxkbcommon-x11-0", "libxkbcommon-x11", "libxkbcommon-x11"),
+)
 
 
 # --------------------------------------------------------------------------- reporting
@@ -187,7 +204,68 @@ def _check_environment(reporter: _Reporter) -> Environment:
                 "autostart at login is not enabled — the tray won't come back after a reboot",
                 "run `tintaview setup` and keep the autostart step checked",
             )
+    _check_gnome_tray_libs(reporter)
     return env
+
+
+def _xcb_lib_loadable(soname: str) -> bool:
+    try:
+        ctypes.CDLL(soname)
+    except OSError:
+        return False
+    return True
+
+
+def _gnome_tray_install_fix(missing: list[tuple[str, str, str, str]]) -> str:
+    """The exact command for this machine's package manager, then a restart."""
+    if shutil.which("apt-get"):
+        pkgs = " ".join(row[1] for row in missing)
+        cmd = f"sudo apt install {pkgs}"
+    elif shutil.which("dnf"):
+        pkgs = " ".join(row[2] for row in missing)
+        cmd = f"sudo dnf install {pkgs}"
+    elif shutil.which("pacman"):
+        pkgs = " ".join(row[3] for row in missing)
+        cmd = f"sudo pacman -S --needed {pkgs}"
+    else:
+        names = ", ".join(row[0] for row in missing)
+        cmd = f"install the packages that provide {names}"
+    return (
+        f"{cmd}\n"
+        "then quit TintaView from its menu and start it again from the applications menu\n"
+        "until then, a double click on the icon opens the usage panel"
+    )
+
+
+def _check_gnome_tray_libs(reporter: _Reporter) -> None:
+    """GNOME's D-Bus tray icon opens the menu on click; the usage panel needs X11.
+
+    Only reported on a GNOME desktop with the tray UI installed. A missing library is a
+    WARN: the icon still appears, a right click still opens the menu, and a double click
+    still opens the usage panel. Lighting and hooks are unaffected.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    if "GNOME" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+        return
+    try:
+        import PySide6  # noqa: F401
+    except ImportError:
+        return
+    missing = [row for row in QT_XCB_LIBS if not _xcb_lib_loadable(row[0])]
+    if not missing:
+        reporter.ok(
+            "ENVIRONMENT",
+            "GNOME: Qt X11 libraries present — a left click can open the usage panel",
+        )
+        return
+    names = ", ".join(row[0] for row in missing)
+    reporter.warn(
+        "ENVIRONMENT",
+        "GNOME: Qt X11 libraries missing (" + names + ") — a click on the tray icon "
+        "opens the menu instead of the usage panel",
+        _gnome_tray_install_fix(missing),
+    )
 
 
 # --------------------------------------------------------------------------- 2. config
@@ -863,11 +941,95 @@ def _check_notify_tool(
 # --------------------------------------------------------------------------- 7. stats
 
 
+#: Packages that ship `secret-tool`. Fedora and Arch put it in `libsecret` itself;
+#: Debian/Ubuntu split the CLI into `libsecret-tools`.
+_SECRET_TOOL_PACKAGES = ("libsecret-tools", "libsecret", "libsecret")
+
+
+def _linux_secret_tool_install() -> str:
+    if shutil.which("apt-get"):
+        return f"sudo apt install {_SECRET_TOOL_PACKAGES[0]}"
+    if shutil.which("dnf"):
+        return f"sudo dnf install {_SECRET_TOOL_PACKAGES[1]}"
+    if shutil.which("pacman"):
+        return f"sudo pacman -S --needed {_SECRET_TOOL_PACKAGES[2]}"
+    return "install the package that provides secret-tool (libsecret)"
+
+
+def _cursor_encrypted_login_fix() -> str:
+    """Exact next step when Grok Build's saved login is encrypted and unreadable."""
+    from ..core.proc import system_tool
+
+    if sys.platform == "win32":
+        return (
+            "run TintaView as the same Windows user who is signed into Grok Build, "
+            "and check that Grok Build's Local State file is readable\n"
+            "see docs/TROUBLESHOOTING.md#grok-build-usage-says-couldnt-refresh"
+        )
+    if sys.platform == "darwin":
+        return (
+            'in Keychain Access, allow access to the "Cursor Safe Storage" item, '
+            "then quit TintaView and start it again\n"
+            "see docs/TROUBLESHOOTING.md#grok-build-usage-says-couldnt-refresh"
+        )
+    secret = system_tool("secret-tool")
+    kwallet = system_tool("kwallet-query")
+    if not secret and not kwallet:
+        return (
+            f"{_linux_secret_tool_install()}\n"
+            "then quit TintaView from its menu and start it again from the applications menu\n"
+            "on KDE, install kwallet-query instead if that is the keyring you use\n"
+            "see docs/TROUBLESHOOTING.md#grok-build-usage-says-couldnt-refresh"
+        )
+    return (
+        "unlock the login keyring (GNOME Passwords and Keys, or KWallet), "
+        "confirm Grok Build is signed in, then quit TintaView and start it again\n"
+        "see docs/TROUBLESHOOTING.md#grok-build-usage-says-couldnt-refresh"
+    )
+
+
+def _check_cursor_saved_login(reporter: _Reporter, cfg: Config) -> bool:
+    """Can TintaView read Grok Build's saved login when the app encrypted it?
+
+    True when this check already warned: a failed decrypt is transient, so the usage
+    cache stands in and the STATS fetch below would otherwise report `source=cache`
+    as OK — the same "Couldn't refresh" the flyout shows, with no cause and no fix.
+
+    Silent when Grok Build is not enabled, when there is no saved login, or when the
+    token is stored in plain text. Never prints the token.
+    """
+    from ..stats.providers import cursor as cursor_mod
+
+    if "cursor" not in cfg.enabled_agents:
+        return False
+    try:
+        status, detail = cursor_mod.saved_login_status(cfg.agent_config("cursor"))
+    except Exception as exc:  # noqa: BLE001 - one stats probe must not sink the report
+        reporter.warn(
+            "STATS", f"Grok Build: could not inspect the saved login ({exc})",
+            "usage stats are informational only — lighting still works without them",
+        )
+        return True
+    if status == cursor_mod.LOGIN_ENCRYPTED_UNREADABLE:
+        reporter.warn(
+            "STATS",
+            f"Grok Build: saved login is encrypted and can't be read ({detail})",
+            _cursor_encrypted_login_fix(),
+        )
+        return True
+    if status == cursor_mod.LOGIN_ENCRYPTED_OK:
+        reporter.ok("STATS", "Grok Build: encrypted saved login can be read")
+    return False
+
+
 def _check_stats(reporter: _Reporter, cfg: Config) -> None:
     from ..stats.service import StatsService
 
     if not cfg.enabled_agents:
         return
+
+    # Independent of the fetch: a cache substitution would otherwise hide this.
+    cursor_login_blocked = _check_cursor_saved_login(reporter, cfg)
 
     service = StatsService(cfg)
     try:
@@ -886,6 +1048,10 @@ def _check_stats(reporter: _Reporter, cfg: Config) -> None:
                 "STATS", f"{key}: no usage provider registered for this agent",
                 "lighting is unaffected — this only means the usage panel has nothing to show",
             )
+            continue
+        if key == "cursor" and cursor_login_blocked:
+            # The WARN above already named the cause and the fix. Cached rows would
+            # read as OK; the provider's own encrypted-login error would repeat it.
             continue
         if result.ok:
             labels = ", ".join(

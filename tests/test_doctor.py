@@ -10,11 +10,14 @@ tell a real daemon apart from "nothing there" and "something else entirely".
 
 from __future__ import annotations
 
+import base64
+import json
 import pathlib
 import socket
+import sqlite3
 import stat
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -46,6 +49,9 @@ def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("APPDATA", raising=False)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    # The GNOME X11-library check keys on the host desktop; a developer running the
+    # suite on Ubuntu would otherwise pick up a WARN the assertions never named.
+    monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
     return tmp_path
 
 
@@ -1259,3 +1265,206 @@ def test_wsl_split_notify_tool_reports_the_windows_side_of_cursor_and_junie(
     out = capsys.readouterr().out
     assert out.count("(Windows): not registered") == 2, out
     assert reporter.warns == 2 and reporter.fails == 0
+
+
+# --------------------------------------------------------------------------- GNOME tray libs
+
+
+def _gnome_linux(monkeypatch) -> None:
+    monkeypatch.setattr(D.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+    monkeypatch.setattr(D, "_xcb_lib_loadable", lambda soname: True)
+
+
+def test_gnome_missing_x11_libraries_warn_with_the_install_command(monkeypatch, capsys):
+    """The case this check exists for: `apt autoremove` took Discord's leftover
+    libxcb-xkb / libxkbcommon-x11, Qt fell back to a D-Bus icon, and a click opened
+    the menu instead of the usage panel."""
+    _gnome_linux(monkeypatch)
+    missing = {"libxcb-xkb.so.1", "libxkbcommon-x11.so.0"}
+    monkeypatch.setattr(D, "_xcb_lib_loadable", lambda soname: soname not in missing)
+    monkeypatch.setattr(
+        D.shutil, "which",
+        lambda name: "/usr/bin/apt-get" if name == "apt-get" else None,
+    )
+    reporter = D._Reporter(verbose=True)
+
+    D._check_gnome_tray_libs(reporter)
+
+    out = capsys.readouterr().out
+    assert reporter.warns == 1 and reporter.fails == 0, out
+    assert "libxcb-xkb.so.1" in out and "libxkbcommon-x11.so.0" in out
+    assert "sudo apt install libxcb-xkb1 libxkbcommon-x11-0" in out
+    assert "double click" in out
+
+
+def test_gnome_x11_libraries_present_is_ok(monkeypatch, capsys):
+    _gnome_linux(monkeypatch)
+    reporter = D._Reporter(verbose=True)
+
+    D._check_gnome_tray_libs(reporter)
+
+    out = capsys.readouterr().out
+    assert (reporter.fails, reporter.warns) == (0, 0), out
+    assert "Qt X11 libraries present" in out
+
+
+def test_gnome_x11_library_check_is_silent_off_gnome(monkeypatch, capsys):
+    monkeypatch.setattr(D.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setattr(D, "_xcb_lib_loadable", lambda soname: False)
+    reporter = D._Reporter(verbose=True)
+
+    D._check_gnome_tray_libs(reporter)
+
+    assert capsys.readouterr().out == ""
+    assert (reporter.fails, reporter.warns) == (0, 0)
+
+
+def test_gnome_x11_library_check_enumerates_every_qt_xcb_soname(monkeypatch):
+    """A hand-written subset would miss the next library Qt's plugin starts needing."""
+    seen: list[str] = []
+    _gnome_linux(monkeypatch)
+
+    def _track(soname: str) -> bool:
+        seen.append(soname)
+        return True
+
+    monkeypatch.setattr(D, "_xcb_lib_loadable", _track)
+    reporter = D._Reporter(verbose=False)
+
+    D._check_gnome_tray_libs(reporter)
+
+    assert seen == [row[0] for row in D.QT_XCB_LIBS]
+
+
+# --------------------------------------------------------------------------- Grok Build encrypted login
+
+
+_CURSOR_TOKEN = "super-secret-cursor-token-value"  # noqa: S105 - test fixture
+_CURSOR_ENCRYPTED = "cursor-safe-storage:v1:" + base64.b64encode(
+    b"v11" + b"ciphertext-not-a-real-token").decode()
+
+
+def _write_cursor_state_db(token: str) -> Path:
+    from tintaview.stats.providers.cursor import _default_state_db
+
+    path = _default_state_db()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path))
+    try:
+        con.execute("CREATE TABLE ItemTable (key TEXT UNIQUE, value TEXT)")
+        con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)",
+                    ("cursorAuth/accessToken", json.dumps(token)))
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
+def test_encrypted_cursor_login_that_cannot_be_read_is_a_stats_warning(monkeypatch, capsys):
+    """A cache substitution used to make STATS report OK while the flyout said
+    "Couldn't refresh". Doctor has to name the encrypted login and the fix."""
+    from tintaview.stats.providers import cursor as cursor_mod
+
+    _write_cursor_state_db(_CURSOR_ENCRYPTED)
+    monkeypatch.setattr(
+        cursor_mod.safe_storage, "decrypt",
+        lambda blob, local_state: (_ for _ in ()).throw(
+            cursor_mod.safe_storage.SafeStorageError(
+                "no Cursor safeStorage password in libsecret or KWallet")))
+
+    class _CachedCursor:
+        def __init__(self, cfg):
+            self._cfg = cfg
+
+        def fetch_all(self, timeout: float = 15.0):
+            return {
+                "cursor": UsageResult(
+                    agent="cursor",
+                    rows=[UsageRow(label="Grok Build Models", pct=0.0)],
+                    source="cache",
+                )
+            }
+
+    monkeypatch.setattr(stats_service_mod, "StatsService", _CachedCursor)
+    cfg = _write_config(enabled_agents=["cursor"])
+    reporter = D._Reporter(verbose=False)
+
+    D._check_stats(reporter, cfg)
+
+    out = capsys.readouterr().out
+    assert reporter.warns == 1, out
+    assert "saved login is encrypted and can't be read" in out
+    assert "source=cache" not in out
+    assert _CURSOR_TOKEN not in out
+    assert _CURSOR_ENCRYPTED not in out
+    assert "TROUBLESHOOTING.md#grok-build-usage-says-couldnt-refresh" in out
+
+
+def test_linux_missing_secret_tool_names_the_install_command(monkeypatch, capsys):
+    from tintaview.stats.providers import cursor as cursor_mod
+
+    _write_cursor_state_db(_CURSOR_ENCRYPTED)
+    monkeypatch.setattr(D.sys, "platform", "linux")
+    monkeypatch.setattr(
+        cursor_mod.safe_storage, "decrypt",
+        lambda blob, local_state: (_ for _ in ()).throw(
+            cursor_mod.safe_storage.SafeStorageError("no keyring")))
+    monkeypatch.setattr("tintaview.core.proc.system_tool", lambda name: None)
+    monkeypatch.setattr(D.shutil, "which",
+                        lambda name: "/usr/bin/apt-get" if name == "apt-get" else None)
+
+    cfg = _write_config(enabled_agents=["cursor"])
+    reporter = D._Reporter(verbose=False)
+    D._check_cursor_saved_login(reporter, cfg)
+
+    out = capsys.readouterr().out
+    assert reporter.warns == 1, out
+    assert "sudo apt install libsecret-tools" in out
+    assert _CURSOR_ENCRYPTED not in out
+
+
+def test_plain_cursor_login_does_not_warn_about_encryption(capsys):
+    _write_cursor_state_db(_CURSOR_TOKEN)
+    cfg = _write_config(enabled_agents=["cursor"])
+    reporter = D._Reporter(verbose=False)
+
+    warned = D._check_cursor_saved_login(reporter, cfg)
+
+    out = capsys.readouterr().out
+    assert warned is False
+    assert reporter.warns == 0, out
+    assert "encrypted" not in out
+    assert _CURSOR_TOKEN not in out
+
+
+def test_cursor_login_check_is_silent_when_cursor_is_not_enabled(capsys):
+    _write_cursor_state_db(_CURSOR_ENCRYPTED)
+    cfg = _write_config(enabled_agents=["claude"])
+    reporter = D._Reporter(verbose=False)
+
+    warned = D._check_cursor_saved_login(reporter, cfg)
+
+    out = capsys.readouterr().out
+    assert warned is False
+    assert reporter.warns == 0, out
+    assert "Grok Build" not in out
+
+
+def test_readable_encrypted_cursor_login_is_reported_ok(monkeypatch, capsys):
+    from tintaview.stats.providers import cursor as cursor_mod
+
+    _write_cursor_state_db(_CURSOR_ENCRYPTED)
+    monkeypatch.setattr(cursor_mod.safe_storage, "decrypt",
+                         lambda blob, local_state: _CURSOR_TOKEN)
+    cfg = _write_config(enabled_agents=["cursor"])
+    reporter = D._Reporter(verbose=False)
+
+    warned = D._check_cursor_saved_login(reporter, cfg)
+
+    out = capsys.readouterr().out
+    assert warned is False
+    assert reporter.warns == 0, out
+    assert "encrypted saved login can be read" in out
+    assert _CURSOR_TOKEN not in out

@@ -87,8 +87,8 @@ def _resolve_state_db(agent_config: AgentConfig) -> Path:
     return expand(override) if override else _default_state_db()
 
 
-def _read_token(db_path: Path) -> str:
-    """Read the access token fresh from Cursor's state DB.
+def _read_stored_token(db_path: Path) -> str:
+    """The value Cursor wrote for `cursorAuth/accessToken`, still encrypted if it is.
 
     Opened read-only and never copied — see module docstring. `mode=ro` still requires
     the file to exist; sqlite raises OperationalError for "unable to open database
@@ -122,9 +122,49 @@ def _read_token(db_path: Path) -> str:
             value = decoded
     except (json.JSONDecodeError, TypeError):
         pass
+    return value
+
+
+def _read_token(db_path: Path) -> str:
+    """Read the access token fresh from Cursor's state DB, decrypting if needed."""
+    value = _read_stored_token(db_path)
     if value.startswith(ENCRYPTED_PREFIX):
         return _decrypt_token(value, db_path)
     return value
+
+
+#: `saved_login_status` answers. Doctor reports the two encrypted ones; the others
+#: are already covered by the STATS fetch (no token, a locked DB, a plain login).
+LOGIN_ABSENT = "absent"
+LOGIN_PLAIN = "plain"
+LOGIN_ENCRYPTED_OK = "encrypted_ok"
+LOGIN_ENCRYPTED_UNREADABLE = "encrypted_unreadable"
+LOGIN_UNREADABLE_DB = "unreadable_db"
+
+
+def saved_login_status(agent_config: AgentConfig) -> tuple[str, str]:
+    """Whether TintaView can read Grok Build's saved login, without returning it.
+
+    `(status, detail)` — `detail` is a short reason, never the token. Doctor uses this
+    because a failed decrypt is `transient`: the usage cache then stands in, STATS
+    reports `source=cache`, and the flyout says "Couldn't refresh" with no hint that
+    the saved login is encrypted and the keyring tool is missing.
+    """
+    db_path = _resolve_state_db(agent_config)
+    try:
+        value = _read_stored_token(db_path)
+    except _TokenError as e:
+        msg = str(e)
+        if "not found" in msg or "not signed in" in msg:
+            return LOGIN_ABSENT, msg
+        return LOGIN_UNREADABLE_DB, msg
+    if not value.startswith(ENCRYPTED_PREFIX):
+        return LOGIN_PLAIN, ""
+    try:
+        _decrypt_token(value, db_path)
+    except _EncryptedTokenError as e:
+        return LOGIN_ENCRYPTED_UNREADABLE, str(e)
+    return LOGIN_ENCRYPTED_OK, ""
 
 
 def _decrypt_token(value: str, db_path: Path) -> str:
